@@ -1,0 +1,116 @@
+# Assertion helpers for the zsh tests. Each test file is run with `zsh -f <file>` and exits
+# non-zero when any assertion failed, so CI needs no test runner.
+
+typeset -gi T_FAILED=0 T_PASSED=0
+typeset -g T_CASE=
+
+t_case() {
+	T_CASE=$1
+}
+
+t_fail() {
+	T_FAILED+=1
+	print -u2 -r -- "FAIL $T_CASE: $*"
+}
+
+t_pass() {
+	T_PASSED+=1
+}
+
+# assert_eq <actual> <expected> <what>
+assert_eq() {
+	if [[ $1 == "$2" ]]; then
+		t_pass
+	else
+		t_fail "$3: expected ${(q+)2}, got ${(q+)1}"
+	fi
+}
+
+# [[ and (( are reserved words and cannot be passed as a command, so conditions get their own helpers.
+
+# assert_ne <actual> <unexpected> <what>
+assert_ne() {
+	if [[ $1 != "$2" ]]; then
+		t_pass
+	else
+		t_fail "$3: did not expect ${(q+)2}"
+	fi
+}
+
+# assert_prefix <actual> <literal prefix> <what>
+assert_prefix() {
+	if [[ $1 == "$2"* ]]; then
+		t_pass
+	else
+		t_fail "$3: ${(q+)1} does not start with ${(q+)2}"
+	fi
+}
+
+# assert_contains <actual> <literal> <what>
+assert_contains() {
+	if [[ $1 == *"$2"* ]]; then
+		t_pass
+	else
+		t_fail "$3: ${(q+)1} does not contain ${(q+)2}"
+	fi
+}
+
+# assert_lacks <actual> <literal> <what>
+assert_lacks() {
+	if [[ $1 != *"$2"* ]]; then
+		t_pass
+	else
+		t_fail "$3: ${(q+)1} contains ${(q+)2}"
+	fi
+}
+
+# assert_lt <number> <limit> <what>
+assert_lt() {
+	if (( $1 < $2 )); then
+		t_pass
+	else
+		t_fail "$3: $1 is not below $2"
+	fi
+}
+
+# assert_absent <path> <what>
+assert_absent() {
+	if [[ ! -e $1 && ! -L $1 ]]; then
+		t_pass
+	else
+		t_fail "$2: $1 exists"
+	fi
+}
+
+# assert_true <what> <command>...
+assert_true() {
+	local what=$1
+	shift
+	if "$@"; then
+		t_pass
+	else
+		t_fail "$what"
+	fi
+}
+
+t_finish() {
+	print -r -- "${ZSH_ARGZERO:t}: passed=$T_PASSED failed=$T_FAILED"
+	(( T_FAILED == 0 ))
+}
+
+# File metadata through the external stat, so the tests do not share the code under test's zstat.
+if [[ $OSTYPE == darwin* ]]; then
+	file_ctime() { command stat -f %c -- "$1" }
+	file_mtime() { command stat -f %m -- "$1" }
+	file_inode() { command stat -f %i -- "$1" }
+	file_mode() { command stat -f %Lp -- "$1" }
+else
+	file_ctime() { command stat -c %Z -- "$1" }
+	file_mtime() { command stat -c %Y -- "$1" }
+	file_inode() { command stat -c %i -- "$1" }
+	file_mode() { command stat -c %a -- "$1" }
+fi
+
+# Fresh scratch directory per test file, removed on exit.
+T_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/zsh-tests.XXXXXX") || exit 2
+trap 'chmod -R u+w "$T_ROOT" 2>/dev/null; rm -rf "$T_ROOT"' EXIT

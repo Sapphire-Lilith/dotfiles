@@ -19,6 +19,7 @@ on:
       - "home/dot_zprofile.tmpl"
       - ".github/workflows/install.yml"
       - ".github/cask-skip.txt"
+      - "tests/**"
 
 permissions:
   contents: read
@@ -154,6 +155,21 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           zsh -lic 'test -s ~/.config/sheldon/completions/_mise && test -s ~/.config/sheldon/completions/_chezmoi'
+
+      # Same tests as ci.yml's macOS render job; here they also cover Ubuntu's zsh.
+      - name: zsh completion refresh and history behave as specified
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          bash tests/static.sh || status=1
+          zsh -f tests/zsh/completion_refresh.zsh || status=1
+          zsh -f tests/zsh/history.zsh || status=1
+          exit "$status"
+
+      # Runs last among the zsh checks: it touches the installed chezmoi binary to force a refresh.
+      - name: Startup state after install matches the spec
+        if: ${{ !cancelled() }}
+        run: zsh -f tests/zsh/installed.zsh
 
       # Casks skipped as broken upstream are left out of the expectation.
       - name: The profile decides the heavy Homebrew packages

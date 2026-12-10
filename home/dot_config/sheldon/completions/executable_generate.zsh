@@ -1,5 +1,15 @@
 _completion_dir="${${(%):-%N}:A:h}"
 
+function completion_refresh() {
+	print -u2 -r -- "completion_refresh: not implemented"
+	return 1
+}
+
+function completion_copy_from_install() {
+	print -u2 -r -- "completion_copy_from_install: not implemented"
+	return 1
+}
+
 ([[ -o login ]] && [[ -o interactive ]]) || return
 
 function generate_completion_if_updated() {

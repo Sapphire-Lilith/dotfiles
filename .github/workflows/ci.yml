@@ -96,3 +96,16 @@ jobs:
             echo "Resolve releases through github.com instead of the REST API" >&2
             exit 1
           fi
+
+      # Bash and grep only, so it also runs on the Ubuntu runners, which have no zsh.
+      - name: zsh startup sources pass the static checks
+        run: bash tests/static.sh
+
+      # Ubuntu render runners have no zsh; install.yml runs these there after a real install.
+      - name: zsh completion refresh and history behave as specified
+        if: runner.os == 'macOS'
+        run: |
+          status=0
+          zsh -f tests/zsh/completion_refresh.zsh || status=1
+          zsh -f tests/zsh/history.zsh || status=1
+          exit "$status"
