@@ -1,1 +1,9 @@
+# History is set here, not in sheldon, so it survives sheldon printing nothing (a config error or
+# a missing binary). HISTSIZE stays above SAVEHIST so hist_expire_dups_first has room to work.
+HISTFILE=~/.zsh_history
+HISTSIZE=60000
+SAVEHIST=50000
+setopt extended_history inc_append_history_time hist_expire_dups_first hist_ignore_dups
+setopt hist_ignore_space hist_reduce_blanks hist_fcntl_lock
+
 eval "$(sheldon source)"
