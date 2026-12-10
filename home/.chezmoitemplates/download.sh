@@ -12,3 +12,16 @@ run_installer() {
     curl "${curl_opts[@]}" -o "$installer" "$url" || return
     "$shell" "$installer"
 }
+
+# Prints the latest release tag of owner/repo. The REST API allows only 60 unauthenticated
+# requests an hour per address, so the tag is read from the release page's redirect instead.
+github_latest_tag() {
+    local repo=$1 url tag
+    url="$(curl "${curl_opts[@]}" -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")" || return
+    tag="${url##*/releases/tag/}"
+    if [ "$tag" = "$url" ] || [ -z "$tag" ]; then
+        echo "github_latest_tag: $repo has no latest release (redirected to $url)" >&2
+        return 1
+    fi
+    printf '%s\n' "$tag"
+}

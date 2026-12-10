@@ -87,3 +87,12 @@ jobs:
             chezmoi execute-template < "$f" > "$out"
             if [ -s "$out" ]; then shellcheck "$out"; fi
           done
+
+      # The REST API allows 60 unauthenticated requests an hour per address, which shared runners
+      # and NATed networks exhaust; release pages and their redirects are not limited that way.
+      - name: Install scripts avoid the rate-limited GitHub API
+        run: |
+          if grep -rn 'api\.github\.com' home/.chezmoiscripts home/.chezmoitemplates; then
+            echo "Resolve releases through github.com instead of the REST API" >&2
+            exit 1
+          fi

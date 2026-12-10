@@ -54,7 +54,8 @@ sudo snap install vlc
 # PlemolJP fonts
 if ! fc-list | grep -qi "PlemolJP" >/dev/null 2>&1; then
     echo "Installing PlemolJP fonts..."
-    PLEMOLJP_VER=$(curl "${curl_opts[@]}" "https://api.github.com/repos/yuru7/PlemolJP/releases/latest" | grep -o '"tag_name": "v[^"]*"' | cut -d'"' -f4 | sed 's/^v//')
+    PLEMOLJP_TAG=$(github_latest_tag yuru7/PlemolJP)
+    PLEMOLJP_VER=${PLEMOLJP_TAG#v}
     mkdir -p ~/.local/share/fonts
     for variant in PlemolJP PlemolJP_HS PlemolJP_NF; do
         curl "${curl_opts[@]}" -o "$download_dir/${variant}.zip" "https://github.com/yuru7/PlemolJP/releases/download/v${PLEMOLJP_VER}/${variant}_v${PLEMOLJP_VER}.zip"
