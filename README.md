@@ -23,7 +23,8 @@ sh -c "$(curl -fsLS get.chezmoi.io/lb)" -- init --apply Sapphire-Lilith
 You are asked for `name`, `email` and `profile`:
 
 - `full` (default): everything, including CAD, 3D printing and embedded development tools
-  (Autodesk Fusion, KiCad, Bambu Studio, ESP-IDF and Arm toolchains), which take several GB.
+  (Autodesk Fusion, KiCad, Bambu Studio, ESP-IDF and Arm toolchains) and Steam on macOS, which
+  take several GB.
 - `minimal`: the same setup without those.
 
 Without interactive prompts:

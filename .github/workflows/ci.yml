@@ -57,10 +57,12 @@ jobs:
           PROFILE: ${{ matrix.profile }}
         run: |
           brewfile=$(chezmoi cat ~/.Brewfile)
-          grep -q '^cask "firefox"' <<< "$brewfile" || { echo "firefox missing from every profile" >&2; exit 1; }
+          for cask in firefox spotify; do
+            grep -q "^cask \"$cask\"" <<< "$brewfile" || { echo "$cask missing from every profile" >&2; exit 1; }
+          done
           status=0
           for entry in 'cask "kicad"' 'cask "autodesk-fusion"' 'cask "bambu-studio"' \
-                       'cask "gcc-arm-embedded"' 'cask "raspberry-pi-imager"' \
+                       'cask "gcc-arm-embedded"' 'cask "raspberry-pi-imager"' 'cask "steam"' \
                        'brew "espressif/eim/eim"' 'brew "cmake"' 'brew "ninja"'; do
             if grep -qF "$entry" <<< "$brewfile"; then present=yes; else present=no; fi
             if { [ "$PROFILE" = full ] && [ "$present" = no ]; } ||

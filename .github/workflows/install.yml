@@ -163,7 +163,7 @@ jobs:
         run: |
           eval "$(/opt/homebrew/bin/brew shellenv)"
           status=0
-          for cask in kicad autodesk-fusion bambu-studio gcc-arm-embedded raspberry-pi-imager; do
+          for cask in kicad autodesk-fusion bambu-studio gcc-arm-embedded raspberry-pi-imager steam; do
             case " $HOMEBREW_BUNDLE_CASK_SKIP " in *" $cask "*) continue ;; esac
             if brew list --cask "$cask" >/dev/null 2>&1; then installed=yes; else installed=no; fi
             if { [ "$PROFILE" = full ] && [ "$installed" = no ]; } ||

@@ -26,6 +26,8 @@ cask "keyboardcleantool"
 cask "orbstack"
 # Team communication and collaboration software
 cask "slack"
+# Music streaming service
+cask "spotify"
 # Customizable email client
 cask "thunderbird"
 # GPU-accelerated cross-platform terminal emulator and multiplexer
@@ -36,7 +38,7 @@ cask "zed"
 cask "zoom"
 {{- if eq .profile "full" }}
 
-# --- full profile only: CAD, 3D printing and embedded development (several GB) ---
+# --- full profile only: CAD, 3D printing, embedded development and gaming (several GB) ---
 tap "espressif/eim"
 # Object-file caching compiler wrapper
 brew "ccache"
@@ -62,4 +64,6 @@ cask "gcc-arm-embedded"
 cask "kicad"
 # Imaging utility to install operating systems to a microSD card
 cask "raspberry-pi-imager"
+# Video game digital distribution service
+cask "steam"
 {{- end }}
