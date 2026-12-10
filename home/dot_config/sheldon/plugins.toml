@@ -24,9 +24,12 @@ github = "romkatv/zsh-defer"
 github = "zsh-users/zsh-autosuggestions"
 apply = ["defer"]
 
+# Must be on fpath before load.zsh runs compinit; deferred, it arrived after compinit and only
+# shells inheriting FPATH from an older shell ever registered it.
 [plugins.zsh-completions]
 github = "zsh-users/zsh-completions"
-apply = ["defer"]
+dir = "src"
+apply = ["fpath"]
 
 [plugins.zsh-syntax-highlighting]
 github = "zsh-users/zsh-syntax-highlighting"
