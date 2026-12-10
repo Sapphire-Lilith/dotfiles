@@ -4,7 +4,7 @@ _completion_dir="${${(%):-%N}:A:h}"
 zmodload -F zsh/stat b:zstat
 zmodload zsh/datetime zsh/zselect
 
-# A hung generator would otherwise block every new login shell.
+# A hung command would otherwise block every new login shell.
 COMPLETION_GENERATOR_TIMEOUT_SECONDS=10
 COMPLETION_STDERR_EXCERPT_LINES=20
 # Format tag of the key on line 2 of each completion file; changing it regenerates every file.
@@ -45,76 +45,113 @@ function _completion_kill_tree() {
 	kill -KILL $tree 2>/dev/null
 }
 
+# _completion_run <stdout file> <stderr file> <command>...
+# Runs the command with stdin from /dev/null, killing it and its descendants once it outlives the
+# timeout. Sets REPLY to its exit status, or to "timeout"; returns 0 only for exit status 0.
+function _completion_run() {
+	emulate -L zsh
+	# no_bg_nice: renicing the child prints an error where raising the nice value is denied.
+	setopt local_traps no_monitor no_notify no_bg_nice
+	local out=$1 err=$2 pid
+	shift 2
+	{
+		( "$@" ) </dev/null >| $out 2>| $err &
+		pid=$!
+		local deadline=$(( EPOCHREALTIME + COMPLETION_GENERATOR_TIMEOUT_SECONDS ))
+		while kill -0 $pid 2>/dev/null; do
+			if (( EPOCHREALTIME > deadline )); then
+				_completion_kill_tree $pid
+				wait $pid 2>/dev/null
+				pid=
+				REPLY=timeout
+				return 1
+			fi
+			zselect -t 2
+		done
+		wait $pid 2>/dev/null
+		REPLY=$?
+		pid=
+		(( REPLY == 0 ))
+	} always {
+		[[ -n $pid ]] && _completion_kill_tree $pid
+	}
+}
+
 # completion_refresh <dir> <name> <generator word>...
 # Publishes <dir>/_<name> from the generator's output when the key on its line 2 (the resolved
 # binary, its ctime and the generator words) no longer matches; returns 1 with a message when a
 # fresh file cannot be produced, keeping whatever file was there.
 function completion_refresh() {
 	emulate -L zsh
-	# no_bg_nice: renicing the generator prints an error where raising the nice value is denied.
-	setopt local_traps no_monitor no_notify no_bg_nice
 	local dir=$1 name=$2
 	shift 2
 	local -a generator=("$@")
 
 	(( $+commands[$name] )) || return 0
 
-	local unresolved=${commands[$name]:a} resolved=${commands[$name]:A}
-	local shims=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims
-	# A key built on a shim would follow mise, not the tool, and never notice an update.
-	if [[ ${unresolved:h:A} == ${shims:A} ]] ||
-		[[ $name != mise && -n ${commands[mise]} && $resolved == ${commands[mise]:A} ]]; then
-		_completion_fail $name "resolves to a mise shim ($unresolved)"
-		return 1
-	fi
-
-	local -a ctime
-	if ! zstat -A ctime +ctime -- $resolved 2>/dev/null; then
-		_completion_fail $name "cannot read the ctime of $resolved"
-		return 1
-	fi
-	local key="$COMPLETION_KEY_TAG ${(q+)ctime[1]} ${(q+)resolved} ${(j: :)${(q+)generator[@]}}"
-
 	local dest=$dir/_$name
-	if [[ -L $dest || ( -e $dest && ! -f $dest ) ]]; then
-		_completion_fail $name "$dest is not a regular file; remove it"
-		return 1
-	fi
-	if [[ -f $dest ]]; then
-		local first= second=
-		{ IFS= read -r first; IFS= read -r second } <$dest 2>/dev/null
-		[[ $second == "$key" ]] && return 0
-	fi
-
 	local out=$dir/.tmp.$name.$$ err=$dir/.tmp.$name.$$.err pub=$dir/.tmp.$name.$$.pub
+	local tmp_ready=0
 	{
-		if ! { : >| $out && : >| $err } 2>/dev/null; then
+		local unresolved=${commands[$name]:a} resolved=${commands[$name]:A}
+		local shims=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/shims
+		local mise_bin=${commands[mise]:+${commands[mise]:A}}
+		# A key built on a shim would follow mise, not the tool, and never notice an update. A shim
+		# is found first when the tool's own directory was already on the inherited PATH, because
+		# mise activate leaves such an entry behind its shims; mise then names the real binary.
+		if [[ "${unresolved:h:A}" == "${shims:A}" ]] ||
+			[[ $name != mise && -n $mise_bin && "$resolved" == "$mise_bin" ]]; then
+			local named= why="mise which does not name the binary"
+			if [[ -z $mise_bin ]]; then
+				why="mise is not on PATH"
+			elif ! { : >| $out && : >| $err } 2>/dev/null; then
+				_completion_fail $name "cannot write in $dir"
+				return 1
+			else
+				tmp_ready=1
+				if _completion_run $out $err command mise which $name; then
+					named=$(<$out)
+				elif [[ $REPLY == timeout ]]; then
+					why="mise which timed out after $COMPLETION_GENERATOR_TIMEOUT_SECONDS s"
+				fi
+			fi
+			if [[ $named != /* || $named == *$'\n'* || ! -f $named || ! -x $named ||
+				"${named:A}" == "$mise_bin" || "${named:a:h:A}" == "${shims:A}" ]]; then
+				_completion_fail $name "resolves to a mise shim ($unresolved) and $why"
+				return 1
+			fi
+			resolved=${named:A}
+		fi
+
+		local -a ctime
+		if ! zstat -A ctime +ctime -- $resolved 2>/dev/null; then
+			_completion_fail $name "cannot read the ctime of $resolved"
+			return 1
+		fi
+		local key="$COMPLETION_KEY_TAG ${(q+)ctime[1]} ${(q+)resolved} ${(j: :)${(q+)generator[@]}}"
+
+		if [[ -L $dest || ( -e $dest && ! -f $dest ) ]]; then
+			_completion_fail $name "$dest is not a regular file; remove it"
+			return 1
+		fi
+		if [[ -f $dest ]]; then
+			local first= second=
+			{ IFS= read -r first; IFS= read -r second } <$dest 2>/dev/null
+			[[ $second == "$key" ]] && return 0
+		fi
+
+		if (( ! tmp_ready )) && ! { : >| $out && : >| $err } 2>/dev/null; then
 			_completion_fail $name "cannot write in $dir"
 			return 1
 		fi
+		tmp_ready=1
 
-		local pid exit_status timed_out=0
-		( "${generator[@]}" ) </dev/null >| $out 2>| $err &
-		pid=$!
-		local deadline=$(( EPOCHREALTIME + COMPLETION_GENERATOR_TIMEOUT_SECONDS ))
-		while kill -0 $pid 2>/dev/null; do
-			if (( EPOCHREALTIME > deadline )); then
-				timed_out=1
-				_completion_kill_tree $pid
-				break
+		if ! _completion_run $out $err "${generator[@]}"; then
+			if [[ $REPLY == timeout ]]; then
+				_completion_fail $name "timed out after $COMPLETION_GENERATOR_TIMEOUT_SECONDS s" $err
+			else
+				_completion_fail $name "generator exited with status $REPLY" $err
 			fi
-			zselect -t 2
-		done
-		wait $pid 2>/dev/null
-		exit_status=$?
-		pid=
-
-		if (( timed_out )); then
-			_completion_fail $name "timed out after $COMPLETION_GENERATOR_TIMEOUT_SECONDS s" $err
-			return 1
-		fi
-		if (( exit_status != 0 )); then
-			_completion_fail $name "generator exited with status $exit_status" $err
 			return 1
 		fi
 		local line1=
@@ -142,8 +179,7 @@ function completion_refresh() {
 		fi
 		return 0
 	} always {
-		[[ -n $pid ]] && _completion_kill_tree $pid
-		command rm -f -- $out $err $pub 2>/dev/null
+		(( tmp_ready )) && command rm -f -- $out $err $pub 2>/dev/null
 	}
 }
 
