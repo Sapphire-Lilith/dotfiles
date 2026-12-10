@@ -205,8 +205,10 @@ failing_generator_case C9 "echo 'not a completion'"
 new_case C10
 refresh $D foo foo completion zsh
 cp $D/_foo $T/before
-ln -s /bin/sleep $T/bin/sleep-marker-$R
-script $T/bin/wrap-marker-$R "$T/bin/sleep-marker-$R 600; echo done"
+# A script carries the marker in its own command line; a renamed link to sleep does not work where
+# sleep is a multi-call binary that checks the name it was run as (Ubuntu 26.04's coreutils).
+script $T/bin/sleeper-marker-$R "touch $T/grandchild-started; while :; do sleep 1; done"
+script $T/bin/wrap-marker-$R "$T/bin/sleeper-marker-$R; echo done"
 rehash
 zmodload zsh/datetime
 start=$EPOCHREALTIME
@@ -215,6 +217,7 @@ elapsed=$(( EPOCHREALTIME - start ))
 assert_eq $ST 1 "status"
 assert_lt $elapsed 12 "returned within 12 s"
 assert_contains "$(<$T/err)" "timed out" "message mentions the timeout"
+assert_true "the grandchild had started" test -e $T/grandchild-started
 sleep 0.5
 assert_eq "$(pgrep -f marker-$R >/dev/null; print $?)" 1 "no generator process survives (pgrep status 1 = none found)"
 assert_true "no temp files" no_tmp_files
@@ -225,8 +228,8 @@ pkill -f marker-$R 2>/dev/null
 new_case C11
 refresh $D foo foo completion zsh
 cp $D/_foo $T/before
-ln -s /bin/sleep $T/bin/sleep-int-$R
-script $T/bin/slowgen "touch $T/started; $T/bin/sleep-int-$R 600"
+script $T/bin/sleep-int-$R "touch $T/started; while :; do sleep 1; done"
+script $T/bin/slowgen "$T/bin/sleep-int-$R"
 zsh -f -i -c "
 	export ZDOTDIR=$ZDOTDIR MISE_DATA_DIR=$MISE_DATA_DIR T_LOG=$T_LOG T_BODY=$T_BODY
 	PATH=$T/bin:$BASE_PATH
@@ -236,6 +239,7 @@ zsh -f -i -c "
 child=$!
 for i in {1..50}; do [[ -e $T/started ]] && break; sleep 0.1; done
 assert_true "the generator was running when SIGINT arrived" test -e $T/started
+assert_eq "$(pgrep -f sleep-int-$R >/dev/null; print $?)" 0 "precondition: the grandchild is visible to pgrep"
 kill -INT $child 2>/dev/null
 sleep 2
 assert_eq "$(pgrep -f sleep-int-$R >/dev/null; print $?)" 1 "no generator process survives SIGINT (pgrep status 1 = none found)"
@@ -389,8 +393,13 @@ assert_eq $ST 0 "status"
 key_words $D/_foo
 assert_eq "${reply[3]}" "$before_ctime" "key ctime is the one read before generation"
 assert_ne "$(file_ctime ${commands[foo]:A})" "$before_ctime" "precondition: the generator changed the ctime"
+# The generator runs again and, on Linux, chmod to the same mode moves the ctime once more; the
+# key must again hold the ctime read before that run.
+second_before=$(file_ctime ${commands[foo]:A})
 refresh $D foo changing-gen
-assert_eq "$(sed -n 2p $D/_foo | grep -c "$(file_ctime ${commands[foo]:A})")" 1 "next refresh records the new ctime"
+assert_eq $ST 0 "second refresh status"
+key_words $D/_foo
+assert_eq "${reply[3]}" "$second_before" "next refresh records the ctime read before it ran"
 
 # --- C23: a dump that cannot be removed is reported -------------------------------------------------------------
 new_case C23
