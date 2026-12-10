@@ -421,4 +421,87 @@ assert_eq $ST 0 "status"
 assert_eq "$(sed 2d $D/_foo; print x)" "$(print '#compdef foo'; print x)" "body is the one line, newline-terminated"
 assert_eq "$(wc -l <$D/_foo | tr -d ' ')" 2 "two lines: #compdef and the key"
 
+# --- C25: a shim found first is resolved through mise ------------------------------------------------------------
+# As on a machine whose inherited PATH already holds the tool's real directory: mise activate leaves
+# that entry behind its shims, so $commands finds the shim. mise itself says where the binary is.
+new_case C25
+mkdir -p $T/real
+mv $T/bin/foo $T/real/foo
+script $T/bin/mise "case \"\$(basename \"\$0\")\" in foo) exec $T/real/foo \"\$@\";; esac
+[ \"\$1\" = which ] && [ \"\$2\" = foo ] && { echo $T/real/foo; exit 0; }
+exit 1"
+ln -s $T/bin/mise $MISE_DATA_DIR/shims/foo
+path=($MISE_DATA_DIR/shims $T/real $T/bin ${(s.:.)BASE_PATH})
+rehash
+refresh $D foo foo completion zsh
+assert_eq $ST 0 "status"
+assert_eq "$(<$T/err)" "" "stderr"
+key_words $D/_foo
+assert_eq "${reply[4]}" "${T:A}/real/foo" "key path is the binary mise names"
+assert_eq "${reply[3]}" "$(file_ctime $T/real/foo)" "key ctime is that binary's"
+refresh $D foo foo completion zsh
+assert_eq "$(log_lines)" 1 "an unchanged binary is not regenerated"
+sleep 1.1
+chmod 750 $T/real/foo
+refresh $D foo foo completion zsh
+assert_eq "$(log_lines)" 2 "a changed binary behind the shim is regenerated"
+rm $MISE_DATA_DIR/shims/foo
+
+# --- C26: an answer from mise which that does not name the binary is refused -------------------------------------
+# shim_case <label> <shell lines answering `mise which foo`> [shim location: shims (default) or outside]
+# In the answer, @T@ stands for this case's directory and @M@ for MISE_DATA_DIR; the caller cannot
+# write $T because it is expanded before new_case sets it.
+shim_case() {
+	new_case C26-$1
+	mkdir -p $T/real $T/outside
+	mv $T/bin/foo $T/real/foo
+	local answer=${${2//@T@/$T}//@M@/$MISE_DATA_DIR}
+	script $T/bin/mise "case \"\$(basename \"\$0\")\" in foo) exec $T/real/foo \"\$@\";; esac
+if [ \"\$1\" = which ] && [ \"\$2\" = foo ]; then
+$answer
+fi
+exit 1"
+	if [[ ${3:-shims} == shims ]]; then
+		ln -s $T/bin/mise $MISE_DATA_DIR/shims/foo
+		path=($MISE_DATA_DIR/shims $T/real $T/bin ${(s.:.)BASE_PATH})
+	else
+		ln -s $T/bin/mise $T/outside/foo
+		path=($T/outside $T/real $T/bin ${(s.:.)BASE_PATH})
+	fi
+	rehash
+	start=$EPOCHREALTIME
+	refresh $D foo foo completion zsh
+	elapsed=$(( EPOCHREALTIME - start ))
+	rm -f $MISE_DATA_DIR/shims/foo
+}
+
+# refused <label>: the case above must fail closed.
+refused() {
+	assert_eq $ST 1 "status"
+	assert_contains "$(<$T/err)" "resolves to a mise shim" "message"
+	assert_absent $D/_foo "nothing published"
+	assert_true "no temp files" no_tmp_files
+}
+
+shim_case directory "echo @T@/real; exit 0"
+refused
+shim_case not-executable "chmod 644 @T@/real/foo; echo @T@/real/foo; exit 0"
+refused
+shim_case mise-itself "echo @T@/bin/mise; exit 0"
+refused
+shim_case a-shim "echo @M@/shims/foo; exit 0"
+refused
+shim_case non-zero-exit "echo @T@/real/foo; exit 3"
+refused
+shim_case two-lines "echo @T@/real/foo; echo /bin/sh; exit 0"
+refused
+shim_case hangs "while :; do sleep 1; done"
+refused
+assert_lt $elapsed 12 "a hanging mise which is cut off within 12 s"
+assert_contains "$(<$T/err)" "timed out" "message mentions the timeout"
+shim_case outside-shims-dir "echo @T@/real/foo; exit 0" outside
+assert_eq $ST 0 "a link to mise outside the shims dir is resolved: status"
+key_words $D/_foo
+assert_eq "${reply[4]}" "${T:A}/real/foo" "a link to mise outside the shims dir is resolved: key path"
+
 t_finish
