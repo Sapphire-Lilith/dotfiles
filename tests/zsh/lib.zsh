@@ -3,9 +3,14 @@
 
 typeset -gi T_FAILED=0 T_PASSED=0
 typeset -g T_CASE=
+# Background jobs are started here and by the tests; renicing them prints an error where raising
+# the nice value is denied.
+unsetopt bg_nice
 
+# Announces each case, so a run that hangs shows in its log which case it was in.
 t_case() {
 	T_CASE=$1
+	print -r -- "-- $1"
 }
 
 t_fail() {
@@ -91,6 +96,18 @@ assert_true() {
 	else
 		t_fail "$what"
 	fi
+}
+
+# t_bounded <seconds> <what> <command>...
+t_bounded() {
+	print -u2 -r -- "t_bounded: not implemented"
+	return 1
+}
+
+# t_await <seconds> <what> <pid>
+t_await() {
+	print -u2 -r -- "t_await: not implemented"
+	return 1
 }
 
 t_finish() {
