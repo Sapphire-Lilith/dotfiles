@@ -16,7 +16,7 @@ jobs:
         os: [ubuntu-24.04, ubuntu-26.04, macos-26]
         profile: [minimal, full]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -102,10 +102,14 @@ jobs:
         run: bash tests/static.sh
 
       # Ubuntu render runners have no zsh; install.yml runs these there after a real install.
+      # 5 minutes is about five times a normal run; it ends this step before the job's 15 minutes
+      # unless the earlier steps take over 10, so a hang fails this step instead of the whole job.
       - name: zsh completion refresh and history behave as specified
         if: runner.os == 'macOS'
+        timeout-minutes: 5
         run: |
           status=0
+          zsh -f tests/zsh/lib_test.zsh || status=1
           zsh -f tests/zsh/completion_refresh.zsh || status=1
           zsh -f tests/zsh/history.zsh || status=1
           exit "$status"
