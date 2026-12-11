@@ -4,7 +4,6 @@
 source ${0:A:h}/lib.zsh
 REPO=${0:A:h:h:h}
 setopt extended_glob
-unsetopt bg_nice
 
 R=$$
 BASE_PATH=/usr/bin:/bin:/usr/sbin:/sbin
@@ -48,6 +47,19 @@ script() {
 refresh() {
 	completion_refresh "$@" >$T/out 2>$T/err
 	ST=$?
+}
+
+# bounded_refresh <args>...: refresh under this test's own limit, for cases that feed a hanging
+# command; if the code's timeout regresses, the case fails instead of hanging the run. ST is 124
+# when the test's limit was hit.
+refresh_to_files() {
+	completion_refresh "$@" >$T/out 2>$T/err
+	print -r -- $? >$T/status
+}
+bounded_refresh() {
+	rm -f $T/status
+	t_bounded 30 "completion_refresh $*" refresh_to_files "$@"
+	ST=$(<$T/status 2>/dev/null) || ST=124
 }
 
 key_words() {
@@ -212,7 +224,7 @@ script $T/bin/wrap-marker-$R "$T/bin/sleeper-marker-$R; echo done"
 rehash
 zmodload zsh/datetime
 start=$EPOCHREALTIME
-refresh $D foo wrap-marker-$R
+bounded_refresh $D foo wrap-marker-$R
 elapsed=$(( EPOCHREALTIME - start ))
 assert_eq $ST 1 "status"
 assert_lt $elapsed 12 "returned within 12 s"
@@ -245,9 +257,10 @@ sleep 2
 assert_eq "$(pgrep -f sleep-int-$R >/dev/null; print $?)" 1 "no generator process survives SIGINT (pgrep status 1 = none found)"
 assert_true "no temp files" no_tmp_files
 assert_true "file unchanged" cmp -s $T/before $D/_foo
+# Even a shell that survived the interrupt finishes once the generator's timeout fires, so it must
+# be gone well within 20 s; an interactive shell may ignore SIGTERM, so it is not killed by hand.
+t_await 20 "the interrupted shell" $child
 pkill -f sleep-int-$R 2>/dev/null
-kill $child 2>/dev/null
-wait $child 2>/dev/null
 
 # --- C12: concurrent shells never publish a torn file -------------------------------------------------
 new_case C12
@@ -266,11 +279,19 @@ for round in {1..5}; do
 		" >/dev/null 2>$T/err.$p &
 		pids+=$!
 	done
+	# One deadline for the whole round, so eight stuck workers cost 60 s, not 8 x 60 s.
 	statuses=()
-	for p in $pids; do wait $p; statuses+=$?; done
+	round_deadline=$(( EPOCHREALTIME + 60 ))
+	for p in $pids; do
+		t_await $(( round_deadline > EPOCHREALTIME + 0.1 ? round_deadline - EPOCHREALTIME : 0.1 )) \
+			"round $round worker $p" $p
+		statuses+=$?
+	done
 	assert_eq "${(j: :)statuses}" "0 0 0 0 0 0 0 0" "round $round statuses (worker 1 stderr: $(<$T/err.1))"
 	assert_true "round $round content intact" cmp -s <(sed 2d $D/_foo 2>/dev/null) $T/expected
 	assert_true "round $round no temp files" no_tmp_files
+	# A round that timed out would only repeat the wait in the next one.
+	(( ${statuses[(I)124]} )) && break
 done
 
 # --- C13: alias and function only, no command ----------------------------------------------------------
@@ -351,7 +372,7 @@ rm -f $ZDOTDIR/.zcompdump $ZDOTDIR/.zcompdump.zwc
 # --- C19: a generator that reads stdin gets /dev/null -----------------------------------------------------
 new_case C19
 start=$EPOCHREALTIME
-refresh $D foo cat
+bounded_refresh $D foo cat
 elapsed=$(( EPOCHREALTIME - start ))
 assert_eq $ST 1 "status (empty output)"
 assert_contains "$(<$T/err)" "generate.zsh: foo: " "message names the tool"
@@ -470,7 +491,7 @@ exit 1"
 	fi
 	rehash
 	start=$EPOCHREALTIME
-	refresh $D foo foo completion zsh
+	bounded_refresh $D foo foo completion zsh
 	elapsed=$(( EPOCHREALTIME - start ))
 	rm -f $MISE_DATA_DIR/shims/foo
 }
