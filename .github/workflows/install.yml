@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths:
+    paths: &install-paths
       - "home/.chezmoiscripts/**"
       - "home/.chezmoi.toml.tmpl"
       - "home/.chezmoiignore"
@@ -20,6 +20,9 @@ on:
       - ".github/workflows/install.yml"
       - ".github/cask-skip.txt"
       - "tests/**"
+  # ci.yml only renders; a change reaching main without a real install broke Ubuntu once already.
+  pull_request:
+    paths: *install-paths
 
 permissions:
   contents: read
@@ -225,6 +228,8 @@ jobs:
   # that download again. The pull request is merged by hand: GITHUB_TOKEN-created pull requests
   # need their CI runs approved anyway.
   cask-skip-canary:
+    # A pull request is being checked, not maintained; opening another one from it would be noise.
+    if: github.event_name != 'pull_request'
     runs-on: macos-26
     timeout-minutes: 30
     permissions:

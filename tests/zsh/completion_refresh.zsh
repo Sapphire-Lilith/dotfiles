@@ -205,8 +205,10 @@ failing_generator_case C9 "echo 'not a completion'"
 new_case C10
 refresh $D foo foo completion zsh
 cp $D/_foo $T/before
-ln -s /bin/sleep $T/bin/sleep-marker-$R
-script $T/bin/wrap-marker-$R "$T/bin/sleep-marker-$R 600; echo done"
+# A script carries the marker in its own command line; a renamed link to sleep does not work where
+# sleep is a multi-call binary that checks the name it was run as (Ubuntu 26.04's coreutils).
+script $T/bin/sleeper-marker-$R "touch $T/grandchild-started; while :; do sleep 1; done"
+script $T/bin/wrap-marker-$R "$T/bin/sleeper-marker-$R; echo done"
 rehash
 zmodload zsh/datetime
 start=$EPOCHREALTIME
@@ -215,6 +217,7 @@ elapsed=$(( EPOCHREALTIME - start ))
 assert_eq $ST 1 "status"
 assert_lt $elapsed 12 "returned within 12 s"
 assert_contains "$(<$T/err)" "timed out" "message mentions the timeout"
+assert_true "the grandchild had started" test -e $T/grandchild-started
 sleep 0.5
 assert_eq "$(pgrep -f marker-$R >/dev/null; print $?)" 1 "no generator process survives (pgrep status 1 = none found)"
 assert_true "no temp files" no_tmp_files
@@ -225,8 +228,8 @@ pkill -f marker-$R 2>/dev/null
 new_case C11
 refresh $D foo foo completion zsh
 cp $D/_foo $T/before
-ln -s /bin/sleep $T/bin/sleep-int-$R
-script $T/bin/slowgen "touch $T/started; $T/bin/sleep-int-$R 600"
+script $T/bin/sleep-int-$R "touch $T/started; while :; do sleep 1; done"
+script $T/bin/slowgen "$T/bin/sleep-int-$R"
 zsh -f -i -c "
 	export ZDOTDIR=$ZDOTDIR MISE_DATA_DIR=$MISE_DATA_DIR T_LOG=$T_LOG T_BODY=$T_BODY
 	PATH=$T/bin:$BASE_PATH
@@ -236,6 +239,7 @@ zsh -f -i -c "
 child=$!
 for i in {1..50}; do [[ -e $T/started ]] && break; sleep 0.1; done
 assert_true "the generator was running when SIGINT arrived" test -e $T/started
+assert_eq "$(pgrep -f sleep-int-$R >/dev/null; print $?)" 0 "precondition: the grandchild is visible to pgrep"
 kill -INT $child 2>/dev/null
 sleep 2
 assert_eq "$(pgrep -f sleep-int-$R >/dev/null; print $?)" 1 "no generator process survives SIGINT (pgrep status 1 = none found)"
@@ -389,8 +393,13 @@ assert_eq $ST 0 "status"
 key_words $D/_foo
 assert_eq "${reply[3]}" "$before_ctime" "key ctime is the one read before generation"
 assert_ne "$(file_ctime ${commands[foo]:A})" "$before_ctime" "precondition: the generator changed the ctime"
+# The generator runs again and, on Linux, chmod to the same mode moves the ctime once more; the
+# key must again hold the ctime read before that run.
+second_before=$(file_ctime ${commands[foo]:A})
 refresh $D foo changing-gen
-assert_eq "$(sed -n 2p $D/_foo | grep -c "$(file_ctime ${commands[foo]:A})")" 1 "next refresh records the new ctime"
+assert_eq $ST 0 "second refresh status"
+key_words $D/_foo
+assert_eq "${reply[3]}" "$second_before" "next refresh records the ctime read before it ran"
 
 # --- C23: a dump that cannot be removed is reported -------------------------------------------------------------
 new_case C23
@@ -411,5 +420,88 @@ refresh $D foo oneline
 assert_eq $ST 0 "status"
 assert_eq "$(sed 2d $D/_foo; print x)" "$(print '#compdef foo'; print x)" "body is the one line, newline-terminated"
 assert_eq "$(wc -l <$D/_foo | tr -d ' ')" 2 "two lines: #compdef and the key"
+
+# --- C25: a shim found first is resolved through mise ------------------------------------------------------------
+# As on a machine whose inherited PATH already holds the tool's real directory: mise activate leaves
+# that entry behind its shims, so $commands finds the shim. mise itself says where the binary is.
+new_case C25
+mkdir -p $T/real
+mv $T/bin/foo $T/real/foo
+script $T/bin/mise "case \"\$(basename \"\$0\")\" in foo) exec $T/real/foo \"\$@\";; esac
+[ \"\$1\" = which ] && [ \"\$2\" = foo ] && { echo $T/real/foo; exit 0; }
+exit 1"
+ln -s $T/bin/mise $MISE_DATA_DIR/shims/foo
+path=($MISE_DATA_DIR/shims $T/real $T/bin ${(s.:.)BASE_PATH})
+rehash
+refresh $D foo foo completion zsh
+assert_eq $ST 0 "status"
+assert_eq "$(<$T/err)" "" "stderr"
+key_words $D/_foo
+assert_eq "${reply[4]}" "${T:A}/real/foo" "key path is the binary mise names"
+assert_eq "${reply[3]}" "$(file_ctime $T/real/foo)" "key ctime is that binary's"
+refresh $D foo foo completion zsh
+assert_eq "$(log_lines)" 1 "an unchanged binary is not regenerated"
+sleep 1.1
+chmod 750 $T/real/foo
+refresh $D foo foo completion zsh
+assert_eq "$(log_lines)" 2 "a changed binary behind the shim is regenerated"
+rm $MISE_DATA_DIR/shims/foo
+
+# --- C26: an answer from mise which that does not name the binary is refused -------------------------------------
+# shim_case <label> <shell lines answering `mise which foo`> [shim location: shims (default) or outside]
+# In the answer, @T@ stands for this case's directory and @M@ for MISE_DATA_DIR; the caller cannot
+# write $T because it is expanded before new_case sets it.
+shim_case() {
+	new_case C26-$1
+	mkdir -p $T/real $T/outside
+	mv $T/bin/foo $T/real/foo
+	local answer=${${2//@T@/$T}//@M@/$MISE_DATA_DIR}
+	script $T/bin/mise "case \"\$(basename \"\$0\")\" in foo) exec $T/real/foo \"\$@\";; esac
+if [ \"\$1\" = which ] && [ \"\$2\" = foo ]; then
+$answer
+fi
+exit 1"
+	if [[ ${3:-shims} == shims ]]; then
+		ln -s $T/bin/mise $MISE_DATA_DIR/shims/foo
+		path=($MISE_DATA_DIR/shims $T/real $T/bin ${(s.:.)BASE_PATH})
+	else
+		ln -s $T/bin/mise $T/outside/foo
+		path=($T/outside $T/real $T/bin ${(s.:.)BASE_PATH})
+	fi
+	rehash
+	start=$EPOCHREALTIME
+	refresh $D foo foo completion zsh
+	elapsed=$(( EPOCHREALTIME - start ))
+	rm -f $MISE_DATA_DIR/shims/foo
+}
+
+# refused <label>: the case above must fail closed.
+refused() {
+	assert_eq $ST 1 "status"
+	assert_contains "$(<$T/err)" "resolves to a mise shim" "message"
+	assert_absent $D/_foo "nothing published"
+	assert_true "no temp files" no_tmp_files
+}
+
+shim_case directory "echo @T@/real; exit 0"
+refused
+shim_case not-executable "chmod 644 @T@/real/foo; echo @T@/real/foo; exit 0"
+refused
+shim_case mise-itself "echo @T@/bin/mise; exit 0"
+refused
+shim_case a-shim "echo @M@/shims/foo; exit 0"
+refused
+shim_case non-zero-exit "echo @T@/real/foo; exit 3"
+refused
+shim_case two-lines "echo @T@/real/foo; echo /bin/sh; exit 0"
+refused
+shim_case hangs "while :; do sleep 1; done"
+refused
+assert_lt $elapsed 12 "a hanging mise which is cut off within 12 s"
+assert_contains "$(<$T/err)" "timed out" "message mentions the timeout"
+shim_case outside-shims-dir "echo @T@/real/foo; exit 0" outside
+assert_eq $ST 0 "a link to mise outside the shims dir is resolved: status"
+key_words $D/_foo
+assert_eq "${reply[4]}" "${T:A}/real/foo" "a link to mise outside the shims dir is resolved: key path"
 
 t_finish
