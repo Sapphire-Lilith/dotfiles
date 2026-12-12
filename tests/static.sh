@@ -49,6 +49,16 @@ if [ -z "$hist_line" ] || [ -z "$sheldon_line" ] || [ "$hist_line" -ge "$sheldon
 	fail "H5: .zshrc must set HISTFILE before the sheldon line"
 fi
 
+# S5: snaps are installed through snap_install, which retries the snap store's transient errors.
+# Every script chezmoi can run lives under home/, so all of it is searched except snap.sh itself;
+# grep's status 2 (an unreadable tree) fails the check instead of passing it.
+grep -rnE 'snap[[:space:]]+install' "$repo/home" --exclude=snap.sh
+case $? in
+0) fail "S5: install snaps with snap_install from .chezmoitemplates/snap.sh" ;;
+1) ;;
+*) fail "S5: could not search $repo/home" ;;
+esac
+
 # S4: the zsh sources parse.
 if command -v zsh >/dev/null; then
 	for f in "$generate" "$load" "$zshrc"; do

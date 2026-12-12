@@ -101,6 +101,11 @@ jobs:
       - name: zsh startup sources pass the static checks
         run: bash tests/static.sh
 
+      # Fake sudo, timeout and snap stand in for the real ones, so this runs on every runner.
+      - name: snap installs retry transient store errors
+        timeout-minutes: 2
+        run: bash tests/snap_install.sh
+
       # Ubuntu render runners have no zsh; install.yml runs these there after a real install.
       # 5 minutes is about five times a normal run; it ends this step before the job's 15 minutes
       # unless the earlier steps take over 10, so a hang fails this step instead of the whole job.

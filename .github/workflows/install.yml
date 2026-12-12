@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths: &install-paths
       - "home/.chezmoiscripts/**"
+      - "home/.chezmoitemplates/**"
       - "home/.chezmoi.toml.tmpl"
       - "home/.chezmoiignore"
       - "home/dot_Brewfile.tmpl"
