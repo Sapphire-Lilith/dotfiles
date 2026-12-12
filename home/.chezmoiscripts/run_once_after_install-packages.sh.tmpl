@@ -7,6 +7,7 @@ export PATH="$HOME/.local/bin:$PATH"
 {{ else if eq .chezmoi.os "linux" -}}
 {{ template "download.sh" . }}
 {{ template "apt.sh" . }}
+{{ template "snap.sh" . }}
 # Docker Engine
 if ! command -v dockerd >/dev/null 2>&1; then
     echo "Installing Docker Engine..."
@@ -47,9 +48,9 @@ if ! command -v zed >/dev/null 2>&1; then
 fi
 
 # Discord / Slack
-sudo snap install discord
-sudo snap install slack
-sudo snap install vlc
+snap_install discord
+snap_install slack
+snap_install vlc
 
 # PlemolJP fonts
 if ! fc-list | grep -qi "PlemolJP" >/dev/null 2>&1; then
